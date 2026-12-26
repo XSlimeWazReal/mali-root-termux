@@ -6,7 +6,7 @@ set -e
 ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 BUILD="$ROOT_DIR/build"
 SYSROOT32="$BUILD/arm32-link-sysroot"
-SYSROOT_URL="${SYSROOT32_URL:-https://github.com/XSlimeWazReal/mali-root-termux/releases/download/v0.1.0/arm32-link-sysroot.tar.gz}"
+SYSROOT_URL="${SYSROOT32_URL:-https://github.com/XSlimeWazReal/mali-root-termux/releases/download/v0.1.1/arm32-link-sysroot.tar.gz}"
 
 CRT_BEGIN="$SYSROOT32/sysroot/usr/lib/arm-linux-androideabi/29/crtbegin_static.o"
 CRT_END="$SYSROOT32/sysroot/usr/lib/arm-linux-androideabi/29/crtend_android.o"
@@ -16,7 +16,7 @@ if [ ! -f "$CRT_BEGIN" ] || [ ! -f "$BUILTINS" ]; then
   echo "[*] downloading 32-bit ARM static link libraries (3 MB)..." >&2
   TMP_TAR="$BUILD/arm32-link-sysroot.tar.gz"
   if command -v curl >/dev/null 2>&1; then
-    curl -fL --connect-timeout 20 --retry 2 -o "$TMP_TAR" "$SYSROOT_URL" || {
+    curl -fL -H "Cache-Control: no-cache" --connect-timeout 20 --retry 2 -o "$TMP_TAR" "$SYSROOT_URL" || {
       echo "error: download failed. If GitHub is unreachable, set proxy first: export https_proxy=socks5h://<host>:<port>" >&2
       exit 1
     }

@@ -29,7 +29,7 @@
 
 - `ionx-core` daemon：用 Termux `clang` 编为 64 位 aarch64（在 root shell 里运行，与 ghostlock 一致）；
 - loader 主体与子进程：用 Termux `clang --target=armv7a-linux-androideabi24` 编为 **32 位 ARM**（保证与研究版完全一致的 32 位代码生成与 `-D_FILE_OFFSET_BITS=64`）；
-- **32 位链接库**：Termux 默认 `ndk-sysroot` 只带 64 位库。首次链接时脚本（`scripts/link32-termux.sh`）会自动从本仓库的 GitHub Release（`v0.1.0`）下载一个 **3 MB** 的 32 位静态链接库小包（`crtbegin_static.o`、`libc.a`、`libm.a`、`libdl.a` 和 compiler-rt builtins，取自与编译完全一致的 NDK r27d）解压到 `build/arm32-link-sysroot/`，**不会修改你的 apt/dpkg 配置或 Termux sysroot**。
+- **32 位链接库**：Termux 默认 `ndk-sysroot` 只带 64 位库。首次链接时脚本（`scripts/link32-termux.sh`）会自动从本仓库的 GitHub Release（`v0.1.1`）下载一个 **3 MB** 的 32 位静态链接库小包（`crtbegin_static.o`、`libc.a`、`libm.a`、`libdl.a` 和 compiler-rt builtins，取自与编译完全一致的 NDK r27d）解压到 `build/arm32-link-sysroot/`，**不会修改你的 apt/dpkg 配置或 Termux sysroot**。
 
 Termux 里执行：
 
