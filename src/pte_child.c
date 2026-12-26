@@ -71,7 +71,9 @@ static void sigsegv(int sig)
     if (in_probe) {
         in_probe = 0;
         siglongjmp(fault_jmp, 1);
-    }    _exit(9);
+    }
+    /* Never exit with forged PTEs mapped: exit_mmap would corrupt mapcounts. */
+    for (;;) pause();
 }
 
 /* fault-safe 8-byte read; returns 1 ok / 0 fault */
@@ -195,6 +197,10 @@ int main(void)
     prctl(PR_SET_NAME, "ptechild0", 0, 0, 0);
     signal(SIGSEGV, sigsegv);
     signal(SIGBUS, sigsegv);
+    signal(SIGTERM, SIG_IGN);
+    signal(SIGINT, SIG_IGN);
+    signal(SIGHUP, SIG_IGN);
+    signal(SIGPIPE, SIG_IGN);
 
     {
         volatile unsigned long *g;
@@ -298,10 +304,11 @@ int main(void)
             __sync_synchronize();
             printf("EVDONE\n");
         } else if (line[0] == 'Q') {
-            return 0;
+            for (;;) pause();
         } else {
             printf("ECHO %s", line);
         }
     }
+    for (;;) pause();
     return 0;
 }

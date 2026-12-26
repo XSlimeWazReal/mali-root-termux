@@ -79,3 +79,27 @@ make            # 产出单文件 build/mali-root-termux（ARMv7 32-bit 静态 E
 ## License / Provenance
 
 研究代码，仅供自有设备授权测试。`ionx-core` 组件遵循其仓库的 Apache-2.0 / GPL-3.0-or-later 许可。
+
+## 真机验证记录（2026-12-27）
+
+在荣耀 Play3 上，重启回**干净的原生 SELinux `Enforcing`** 后，通过 Termux 普通 app 用户（`uid=10199`、`u:r:untrusted_app_27`、`Seccomp: 2`）运行本 loader：
+
+- **无需任何 adb shell / 预先 root**，一次命中（`a0`）拿到 `uid=0(root)` 与全 capabilities（`CapEff = ffffffffffffffff`），`policydb.permissive_map` + AVC permissive 生效（实测能读取 `/data/system/packages.xml` 等 root 私有文件）。
+- 自动启动的 `ionx-core` daemon 监听 `/data/local/tmp/.ionxsock`，Termux 原有的 **`sudo id` 直接返回 `uid=0(root)`**（退出码 0）。
+
+### Termux 自举过程中攻克的关键差异点
+
+1. **`/proc` 的 `hidepid=2` 与权限隔离**：app 无法读取 `/sys/fs/selinux/enforce`、`/proc/uptime`、`/proc/loadavg`（首次运行时），loader 对此容错直接执行。
+2. **zygote app seccomp 拦截 `setuid`/`setgid`**：app 的 seccomp filter 对 `setuid`(23/213)、`setgid`(214/46) 等返回 **TRAP（SIGSYS）**，原 exploit 的 `setuid(0)` 会在进内核前被杀（shell 下 `Seccomp: 0` 不会遇到）。
+   - 实测探测发现 **`setresuid32`（syscall 号 `208`）不在 zygote app seccomp 黑名单中**（策略只列了 `setresuid16(164)`，漏了 32 位版本）。loader 改用 `syscall(208, 0, 0, 0)` 触发 `commit_creds -> hkip_update_xid_root` 完成 HKIP root 位更新（gid 保持原值不影响权限，capabilities 随后由物理写补齐）。
+3. **防止清理/退出阶段的内核崩溃（真机两次 panic 复盘）**：
+   - 持有伪造 PTE 的子进程若退出（`do_exit`/`exit_mmap`），内核会把伪造 PTE 指向的他人页 `mapcount` 扣成负数，报 `Bad page map`/`Bad page state` 并破坏 buddy 链表。因此子进程被设计为**永生**（EOF/`Q`/异常均永久 `pause()`），父进程不 `kill` 它。
+   - `mali_fd` 关闭若导致 kctx `f_count` 归零会触发 `kbase_destroy_context` 崩溃；loader 在关闭 fd 前 fork keeper 子进程永久持有 fd。
+
+### 当前版本已知的保留进程与限制
+
+- **以下进程绝对不要手动杀**（杀任一都可能导致内核崩溃）：
+  - `gpu-root-keeper` 和 `mali-keeper`（持有 `permissive_map` 的 ebitmap 物理页与 kctx）；
+  - 名字为 `ionx-child` 的休眠进程（页表里留着伪造 PTE，退出析构会触发 `Bad page map`；它们处于 `pause()` 不占 CPU）。
+  - 想彻底清理时**直接重启手机**即可，纯内存补丁全部还原。
+- 继承自 Termux 的 root shell 带 `Seccomp: 2`：日常 `sudo` 命令正常，但若在 root shell 内运行自身调用 `setuid`/`setgid` 的子程序会受其限制（后续可扩展为在 loader 阶段用任意写清除 daemon 的 seccomp 状态）。
