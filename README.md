@@ -86,6 +86,7 @@ make            # 产出单文件 build/mali-root-termux（ARMv7 32-bit 静态 E
 
 - **无需任何 adb shell / 预先 root**，一次命中（`a0`）拿到 `uid=0(root)` 与全 capabilities（`CapEff = ffffffffffffffff`），`policydb.permissive_map` + AVC permissive 生效（实测能读取 `/data/system/packages.xml` 等 root 私有文件）。
 - 自动启动的 `ionx-core` daemon 监听 `/data/local/tmp/.ionxsock`，Termux 原有的 **`sudo id` 直接返回 `uid=0(root)`**（退出码 0）。
+- **`Seccomp: 0` 已实测验证**（2026-12-27）：loader 在启动 daemon 前清掉自身 `TIF_SECCOMP` 并把 `seccomp.mode` 写 0，日志显示 `flags=400800 mode_before=2 w1=0 w2=0 PR_GET_SECCOMP=0`。Termux 普通 app 进程本身仍是 `Seccomp: 2`，但通过 `sudo` 得到的 root shell 是 `Seccomp: 0` 且 `CapEff=ffffffffffffffff`；在 root shell 里用 Python 实测 `os.setgid(0); os.setuid(0)` 成功（`0 10199` → `0 0`），此前会被 zygote seccomp 以 SIGSYS 杀掉。
 
 ### Termux 自举过程中攻克的关键差异点
 
