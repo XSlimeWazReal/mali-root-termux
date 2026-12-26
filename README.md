@@ -1,0 +1,84 @@
+# mali-root-termux
+
+从**纯 Termux（普通 app 用户 uid、无 adb shell、无预先 root）** 触发 CVE-2023-6241（Mali Bifrost GPU JIT grow/free 竞态）提权，并在成功后**自动部署并启动 `ionx-core` daemon** 的单文件加载器。
+
+目标设备：HONOR Play3（ASK-AL00x，内核 4.14.116，Mali Bifrost r18p0）。偏移与原语参数只对这一具体内核 build 负责。
+
+## 输出与使用体验
+
+提权成功后：
+
+- 自动部署内嵌的 `ionx-core` 二进制到 `/data/local/tmp/.ionx` 并启动 daemon，监听 **`/data/local/tmp/.ionxsock`**（默认路径与 ghostlock 完全一致，协议向后兼容）。
+- 因此 Termux 里**已有的 `sudo`（termux-sudo + `ionx-su` shim）和 `~/ionx`** **无需任何额外配置即可直接使用**。
+- 提权 loader 进程随后干净退出（返回码 0）。同时会留下一个 **`gpu-root-keeper`** 常驻进程（只 `pause()` 不占 CPU），用于永久持有 GPU kctx/物理页，保证 SELinux `permissive_map` 的 ebitmap 链指向的物理页**绝不释放**。
+
+## 严格安全前提（必读！）
+
+1. **只能在干净 boot、且没有任何其它 root 补丁在跑时运行。**
+   - **绝不可与 `ghostlock-play3`（ionstack）在同一个 boot 里叠加运行。**
+   - 两者都会改写 `policydb.permissive_map` 指针。本 loader 会覆盖指向自己的 drain 页 ebitmap，而另一方若再覆盖或释放其指针页，会造成内核读取已释放内存（use-after-free）导致 **kernel panic / 随机损坏**。
+   - 正确切换方式：换 root 方案前先**重启手机**回到干净状态。
+2. **运行中不要手动 `kill` `gpu-root-keeper` 进程**（进程名可通过 `ps` 查看）。它持有的物理页正是 SELinux `policydb.permissive_map` 正在引用的页；强杀它后页被回收，内核 SELinux 子系统下次访问 `permissive_map` 时可能崩溃。如需清理，**直接重启手机**（所有修改都是纯内存补丁，重启即彻底还原）。
+3. 竞态利用本身带有概率性，极端失败路径下有触发内核异常/重启的小概率（与纯研究版相同）。请确保重要数据已保存、电量充足。
+
+## 构建（在 Linux 主机上交叉编译）
+
+依赖：Android NDK（默认 `/opt/android-ndk`，可用 `NDK_ROOT` 覆盖）、make、git。
+
+仓库以 git submodule 方式引用 [`ionx-core`](https://github.com/XSlimeWazReal/ionx-core)（`vendor/ionx-core`）：
+
+```bash
+git clone --recursive <this-repo-url>
+# 若已经 clone 过但没带 submodule：
+git submodule update --init vendor/ionx-core
+
+make            # 产出单文件 build/mali-root-termux（ARMv7 32-bit 静态 ELF，内嵌 64-bit ionx-core）
+```
+
+构建细节：
+- `vendor/ionx-core/src/ionx_core.c` 编译为默认 socket `/data/local/tmp/.ionxsock` 的 daemon 二进制，通过 `.incbin` 内嵌进 loader（`src/embedded_ionx.S`）。
+- `src/pte_child.c`（页表探测子进程逻辑）用 `-Dmain=pte_child_main` 单独编译后与 `src/main.c` 链接成**一个可执行文件**。运行时子进程通过 `fork` + `execl("/proc/self/exe", ..., "--internal-child")` 启动，因此**单文件运行不需要外部 `pte_child` 二进制文件**。
+
+## 在纯 Termux 中运行（无 adb shell 参与执行）
+
+1. 手机**重启后（干净状态）**，打开 Termux（保持 Termux 在前台/亮屏，减少后台内存回收或 lmkd 干扰）。
+2. 把 `mali-root-termux` 二进制放进 **Termux 自己的 home 目录**运行（**不要直接在 `/data/local/tmp` 里执行**：`/data/local/tmp` 是 `shell_data_file` 标签，在原生 SELinux `Enforcing` 下普通 app 没有 `execute` 权限；Termux home 是 `app_data_file` 标签，允许执行）。
+
+   例如二进制在 `/data/local/tmp/mali-root-termux`（权限已设为 0644 以上可读）时，在 Termux 里执行：
+   ```bash
+   cp /data/local/tmp/mali-root-termux ~/mali-root-termux
+   chmod 755 ~/mali-root-termux
+   ~/mali-root-termux
+   ```
+   （直接 `cp` 只需要读源文件的权限，Termux 有权限读取 `/data/local/tmp` 中 0644/0755 的文件。）
+
+3. **默认参数**（已按真机验证最优值设置）：
+   - 尝试次数 `attempts = 30`（拿到 root 立即停止）
+   - 起始延时 `base_us = 165`（微秒），步长 `step = 3`（`165, 168, 171, 174 ...` 覆盖已验证的 165us 与 174us 命中点，也可手动 `./mali-root-termux 30 165` 及环境变量 `ONYX_STEP=3` 覆盖）
+   - **开机稳定性保护**：默认会等待 `uptime > 15 分钟` 且 `loadavg < 8` 才开始（刚开机系统更新风暴期做物理内存扫描容易触发异常）。若确认系统已完全空闲，可加 `ROOT_NOWAIT=1` 跳过等待：
+     ```bash
+     ROOT_NOWAIT=1 ~/mali-root-termux
+     ```
+4. 看到 `ionx-core daemon` 就绪、`id` 返回 `uid=0(root)` 且 loader 退出后，在 Termux 里直接敲：
+   ```bash
+   sudo id
+   # 或
+   sudo
+   # 或旧客户端
+   ~/ionx -c id
+   ```
+5. 如需重启 `ionx-core` daemon，用 `sudo` 执行 `ionx-corectl` 或直接杀掉 `.ionx` 重启均可——`ionx-core` 进程本身与 `permissive_map` 页是**解耦**的，重启它不会导致 SELinux 崩溃（只有 `gpu-root-keeper` 不能杀）。
+
+## 相比研究版 `final65` 的关键改造
+
+- 去掉硬编码 `if (uid != 2000)` 限制，改为校验读到的 `cred` uid 等于进程自身 `getuid()`，支持 Termux 等任意普通 app uid 起始。
+- **彻底去掉 `/proc/self/pagemap` 依赖**：普通 app 读 `pagemap` 拿不到真实 PFN（Linux 4.2+ 限制），原版那次 `pagemap` 定位常驻页在 app 下会把 `permissive_map` 指错导致 panic。改为：
+  - 沿用 `final64/65` 已验证的“GPU drain 页写 marker + 物理内存扫描定位 `scratch`”作为 `permissive_map` 的 ebitmap 存储（不依赖 pagemap）；
+  - 由 fork 出的 `gpu-root-keeper` 进程（不 exec、保持 `mali_fd` 打开、忽略常见终止信号、永久 `pause`）持续持有该 GPU kctx，使 drain region 物理页永不释放回系统。
+- **子进程内嵌**：不再依赖外部 `/data/local/tmp/pte_child2`，改为单文件自 exec `--internal-child`。
+- **CPU 亲和性回退**：优先 pin CPU0（保证页分配落同一 CPU PCP 链表），若因 app cpuset 限制无法绑 CPU0，自动回退选择其它可用 CPU。
+- **对接 `ionx-core` 而非私有 TCP daemon**：不再自己实现监听 4322 端口的临时 shell 守护进程，而是启动标准 `ionx-core`（支持 socket 0666、真实退出码、stop/ping 协议、与 termux-sudo 现有配置无缝兼容）。
+
+## License / Provenance
+
+研究代码，仅供自有设备授权测试。`ionx-core` 组件遵循其仓库的 Apache-2.0 / GPL-3.0-or-later 许可。
