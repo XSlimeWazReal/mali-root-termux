@@ -89,7 +89,8 @@ make            # 非 Termux 环境自动使用 NDK 的 aarch64/armv7a clang 编
 - 去掉硬编码 `if (uid != 2000)` 限制，改为校验读到的 `cred` uid 等于进程自身 `getuid()`，支持 Termux 等任意普通 app uid 起始。
 - **彻底去掉 `/proc/self/pagemap` 依赖**：普通 app 读 `pagemap` 拿不到真实 PFN（Linux 4.2+ 限制），原版那次 `pagemap` 定位常驻页在 app 下会把 `permissive_map` 指错导致 panic。改为：
   - 沿用 `final64/65` 已验证的“GPU drain 页写 marker + 物理内存扫描定位 `scratch`”作为 `permissive_map` 的 ebitmap 存储（不依赖 pagemap）；
-  - 由 fork 出的 `gpu-root-keeper` 进程（不 exec、保持 `mali_fd` 打开、忽略常见终止信号、永久 `pause`）持续持有该 GPU kctx，使 drain region 物理页永不释放回系统。
+  - 由 fork 出的 `gpu-root-keeper` 进程（不 exec、保持 `mali_fd` 打开、忽略常见终止信号、永久 `pause`）持续持有该 GPU kctx，使 drain region 物理页永不释放回系统；
+  - **ebitmap 必须放在页内 `+0x800` 偏移、随机 marker 放在 `+0xa00`**：`map_read`/`map_write` 内部每次都会调用 `gpu_l2_evict()`，向所有 20000 个 drain 页的 **`0x000~0x0ff`** 偏移写入 `0x5555555555555555` 以冲刷 GPU L2。若把 ebitmap 写在页基址 `+0x0`，下一次 `map_write`（比如刚写完 `permissive_map` 指针）就会立刻把 ebitmap 节点的 `next` 指针冲成 `0x5555555555555555`，内核访问 `0x555555555555558d` 当场 panic。此外每次运行生成随机 64 位 marker 并严格只接受 `(phys & 0xfff) == 0xa00` 的命中，避免匹配到历史残留 marker 所在的已释放旧页（否则几分钟后旧页被系统写文本覆盖会延迟重启）。
 - **子进程内嵌**：不再依赖外部 `/data/local/tmp/pte_child2`，改为单文件自 exec `--internal-child`。
 - **CPU 亲和性回退**：优先 pin CPU0（保证页分配落同一 CPU PCP 链表），若因 app cpuset 限制无法绑 CPU0，自动回退选择其它可用 CPU。
 - **对接 `ionx-core` 而非私有 TCP daemon**：不再自己实现监听 4322 端口的临时 shell 守护进程，而是启动标准 `ionx-core`（支持 socket 0666、真实退出码、stop/ping 协议、与 termux-sudo 现有配置无缝兼容）。
@@ -114,6 +115,8 @@ make            # 非 Termux 环境自动使用 NDK 的 aarch64/armv7a clang 编
 3. **防止清理/退出阶段的内核崩溃（真机两次 panic 复盘）**：
    - 持有伪造 PTE 的子进程若退出（`do_exit`/`exit_mmap`），内核会把伪造 PTE 指向的他人页 `mapcount` 扣成负数，报 `Bad page map`/`Bad page state` 并破坏 buddy 链表。因此子进程被设计为**永生**（EOF/`Q`/异常均永久 `pause()`），父进程不 `kill` 它。
    - `mali_fd` 关闭若导致 kctx `f_count` 归零会触发 `kbase_destroy_context` 崩溃；loader 在关闭 fd 前 fork keeper 子进程永久持有 fd。
+
+4. **为什么 loader/child 必须编译为 32 位（64 位实测不可行）**：exploit 的 GPU 作业链直接把 CPU 虚拟地址（`desc_cpu`）当作 Mali GPU 地址提交（依赖 32 位 compat `SAME_VA` 模式地址一致）。实测 64 位用户态下 CPU 映射 VA 落在 4GB 以上（如 `0x1cf0be000`），提交后 GPU job 链立即报错（`gpu L2 evict chain rc 0x4`、`memstart read failed`），无法建立稳定读写原语。因此 loader 与 child 保持 ARMv7 32 位，仅内嵌的 `ionx-core` daemon 为 64 位。
 
 ### 当前版本已知的保留进程与限制
 
