@@ -21,23 +21,41 @@
 2. **运行中不要手动 `kill` `gpu-root-keeper` 进程**（进程名可通过 `ps` 查看）。它持有的物理页正是 SELinux `policydb.permissive_map` 正在引用的页；强杀它后页被回收，内核 SELinux 子系统下次访问 `permissive_map` 时可能崩溃。如需清理，**直接重启手机**（所有修改都是纯内存补丁，重启即彻底还原）。
 3. 竞态利用本身带有概率性，极端失败路径下有触发内核异常/重启的小概率（与纯研究版相同）。请确保重要数据已保存、电量充足。
 
-## 构建（在 Linux 主机上交叉编译）
+## 构建（支持 Termux 内直接编译，也支持 Linux 主机交叉编译）
 
-依赖：Android NDK（默认 `/opt/android-ndk`，可用 `NDK_ROOT` 覆盖）、make、git。
+### 方式 A：在 Termux 里直接 `make all`（无需 NDK、无需电脑）
 
-仓库以 git submodule 方式引用 [`ionx-core`](https://github.com/XSlimeWazReal/ionx-core)（`vendor/ionx-core`）：
+仓库的 `Makefile` 会自动检测 Termux 环境（通过 `$HOME` 含 `/data/data/com.termux/` 判断），使用 Termux 自带的 `clang` 编译：
+
+- `ionx-core` daemon：用 Termux `clang` 编为 64 位 aarch64（在 root shell 里运行，与 ghostlock 一致）；
+- loader 主体与子进程：用 Termux `clang --target=armv7a-linux-androideabi24` 编为 **32 位 ARM**（保证与研究版完全一致的 32 位代码生成与 `-D_FILE_OFFSET_BITS=64`）；
+- **32 位链接库**：Termux 默认 `ndk-sysroot` 只带 64 位库。首次链接时脚本（`scripts/link32-termux.sh`）会自动从本仓库的 GitHub Release（`v0.1.0`）下载一个 **3 MB** 的 32 位静态链接库小包（`crtbegin_static.o`、`libc.a`、`libm.a`、`libdl.a` 和 compiler-rt builtins，取自与编译完全一致的 NDK r27d）解压到 `build/arm32-link-sysroot/`，**不会修改你的 apt/dpkg 配置或 Termux sysroot**。
+
+Termux 里执行：
 
 ```bash
 git clone --recursive https://github.com/XSlimeWazReal/mali-root-termux.git
-# 若已经 clone 过但没带 submodule：
-git submodule update --init vendor/ionx-core
-
-make            # 产出单文件 build/mali-root-termux（ARMv7 32-bit 静态 ELF，内嵌 64-bit ionx-core）
+cd mali-root-termux
+make all        # 产出 build/mali-root-termux（32 位 ARM 静态 ELF）
+# 测试内嵌子进程模式（纯用户态自测，不触发漏洞）：
+printf "P 1000\nQ\n" | ./build/mali-root-termux --internal-child   # 应输出 PDONE，退出码 0
 ```
 
-构建细节：
-- `vendor/ionx-core/src/ionx_core.c` 编译为默认 socket `/data/local/tmp/.ionxsock` 的 daemon 二进制，通过 `.incbin` 内嵌进 loader（`src/embedded_ionx.S`）。
-- `src/pte_child.c`（页表探测子进程逻辑）用 `-Dmain=pte_child_main` 单独编译后与 `src/main.c` 链接成**一个可执行文件**。运行时子进程通过 `fork` + `execl("/proc/self/exe", ..., "--internal-child")` 启动，因此**单文件运行不需要外部 `pte_child` 二进制文件**。
+提示：
+- 如果 Termux 下载 GitHub Release 小包时网络不通，可以先设置代理再运行 `make`：
+  `export https_proxy=socks5h://<代理地址>:<端口>`（`curl` 会自动使用）。
+- 也可以在 Release 页面直接下载预编译好的 `mali-root-termux` 二进制，不必编译。
+- `vendor/ionx-core` 是 git submodule，若 clone 时忘加 `--recursive`，Makefile 会自动执行 `git submodule update --init vendor/ionx-core`（可能同样需要代理）。
+
+### 方式 B：在 Linux 主机上用 Android NDK 交叉编译
+
+依赖：Android NDK（默认 `/opt/android-ndk`，可用 `NDK_ROOT` 覆盖）、make、git。
+
+```bash
+git clone --recursive https://github.com/XSlimeWazReal/mali-root-termux.git
+cd mali-root-termux
+make            # 非 Termux 环境自动使用 NDK 的 aarch64/armv7a clang 编译
+```
 
 ## 在纯 Termux 中运行（无 adb shell 参与执行）
 
