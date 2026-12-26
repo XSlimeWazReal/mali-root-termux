@@ -8,8 +8,8 @@ BUILD="$ROOT_DIR/build"
 SYSROOT32="$BUILD/arm32-link-sysroot"
 SYSROOT_URL="${SYSROOT32_URL:-https://github.com/XSlimeWazReal/mali-root-termux/releases/download/v0.1.0/arm32-link-sysroot.tar.gz}"
 
-CRT_BEGIN="$SYSROOT32/sysroot/usr/lib/arm-linux-androideabi/24/crtbegin_static.o"
-CRT_END="$SYSROOT32/sysroot/usr/lib/arm-linux-androideabi/24/crtend_android.o"
+CRT_BEGIN="$SYSROOT32/sysroot/usr/lib/arm-linux-androideabi/29/crtbegin_static.o"
+CRT_END="$SYSROOT32/sysroot/usr/lib/arm-linux-androideabi/29/crtend_android.o"
 BUILTINS="$SYSROOT32/lib/libclang_rt.builtins-arm-android.a"
 
 if [ ! -f "$CRT_BEGIN" ] || [ ! -f "$BUILTINS" ]; then
