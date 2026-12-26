@@ -102,4 +102,4 @@ make            # 产出单文件 build/mali-root-termux（ARMv7 32-bit 静态 E
   - `gpu-root-keeper` 和 `mali-keeper`（持有 `permissive_map` 的 ebitmap 物理页与 kctx）；
   - 名字为 `ionx-child` 的休眠进程（页表里留着伪造 PTE，退出析构会触发 `Bad page map`；它们处于 `pause()` 不占 CPU）。
   - 想彻底清理时**直接重启手机**即可，纯内存补丁全部还原。
-- 继承自 Termux 的 root shell 带 `Seccomp: 2`：日常 `sudo` 命令正常，但若在 root shell 内运行自身调用 `setuid`/`setgid` 的子程序会受其限制（后续可扩展为在 loader 阶段用任意写清除 daemon 的 seccomp 状态）。
+- **`Seccomp: 0` 支持（已加入）**：loader 在拉起 `ionx-core` daemon 之前，利用已定位的自身 `task_struct` 先清掉 `thread_info.flags` 中的 `TIF_SECCOMP`（bit 11）、再将 `seccomp.mode`（`task+0x890`）置 `0`（严格按此顺序，避免 `__secure_computing` 的 `BUG()`）。此后 fork/exec 出的 `ionx-core` daemon 及其所有子 shell 的 `Seccomp` 均为 `0`（`grep Seccomp /proc/self/status` 验证）。
