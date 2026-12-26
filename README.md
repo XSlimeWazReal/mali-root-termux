@@ -55,10 +55,7 @@ make            # 产出单文件 build/mali-root-termux（ARMv7 32-bit 静态 E
 3. **默认参数**（已按真机验证最优值设置）：
    - 尝试次数 `attempts = 30`（拿到 root 立即停止）
    - 起始延时 `base_us = 165`（微秒），步长 `step = 3`（`165, 168, 171, 174 ...` 覆盖已验证的 165us 与 174us 命中点，也可手动 `./mali-root-termux 30 165` 及环境变量 `ONYX_STEP=3` 覆盖）
-   - **开机稳定性保护**：默认会等待 `uptime > 15 分钟` 且 `loadavg < 8` 才开始（刚开机系统更新风暴期做物理内存扫描容易触发异常）。若确认系统已完全空闲，可加 `ROOT_NOWAIT=1` 跳过等待：
-     ```bash
-     ROOT_NOWAIT=1 ~/mali-root-termux
-     ```
+   - **关于开机稳定性保护（Termux 实测行为）**：源码内置“`uptime <= 15min` 或 `loadavg >= 8` 时等待”的逻辑，但在 **Termux 普通 app 身份下 `/proc/uptime` 和 `/proc/loadavg` 本身不可读（Permission denied）**，此时源码按“读不到就不阻塞”处理而**直接开始运行**。因此在 Termux 里请**自行等开机满 15 分钟、系统空闲后再运行**（刚开机内存风暴期做物理扫描 wild 页风险较高）；若在内核启动早期想强制等待，可将 `/proc/uptime` 可读的环境改好，或手动晚些再执行。
 4. 看到 `ionx-core daemon` 就绪、`id` 返回 `uid=0(root)` 且 loader 退出后，在 Termux 里直接敲：
    ```bash
    sudo id
