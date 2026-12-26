@@ -28,7 +28,7 @@
 仓库以 git submodule 方式引用 [`ionx-core`](https://github.com/XSlimeWazReal/ionx-core)（`vendor/ionx-core`）：
 
 ```bash
-git clone --recursive <this-repo-url>
+git clone --recursive https://github.com/XSlimeWazReal/mali-root-termux.git
 # 若已经 clone 过但没带 submodule：
 git submodule update --init vendor/ionx-core
 
