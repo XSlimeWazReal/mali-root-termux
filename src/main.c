@@ -87,14 +87,21 @@ static long long wall_sec(void)
 
 #include <stdarg.h>
 
-/* ---------------- ghostlock-style auto logging ----------------
- * Full unbuffered log (with [HH:MM:SS] prefix) is always written to a file in
- * $HOME/logs/ (override with MALI_LOG_DIR or MALI_LOG_FILE).  Console shows a
- * clean summary with timestamps like ghostlock; pass --verbose or VERBOSE=1
- * to print every debug line on screen as well. */
+/* ---------------- colorized auto logging (kernelsnitch palette) ---------
+ * Full unbuffered log (plain text, [HH:MM:SS] prefix, NO ANSI codes) is always
+ * written to $HOME/logs/mali-root-termux-<ts>.log (MALI_LOG_DIR / MALI_LOG_FILE
+ * override).  Screen prints the SAME full log with kernelsnitch-style colored
+ * tags ([+] green, [-]/[!] red, [*] yellow, [***] green, timestamp gray).
+ * Colors auto-disable when stdout is redirected to a file/pipe. */
+#define LOG_COLOR_GREEN  "\033[32m"
+#define LOG_COLOR_RED    "\033[31m"
+#define LOG_COLOR_YELLOW "\033[33m"
+#define LOG_COLOR_GRAY   "\033[90m"
+#define LOG_COLOR_RESET  "\033[0m"
+
 static int g_log_fd = -1;
 static char g_log_path[512];
-static int g_console_verbose = 0;
+static int g_color_stdout = 0;
 
 static void fmt_clock(char out[16]) {
     long long s = wall_sec();
@@ -105,27 +112,15 @@ static void fmt_clock(char out[16]) {
     snprintf(out, 16, "%02d:%02d:%02d", tmv.tm_hour % 24, tmv.tm_min, tmv.tm_sec);
 }
 
-static int console_interesting(const char *m) {
-    if (g_console_verbose) return 1;
-    if (strstr(m, "[***]")) return 1;
-    if (strstr(m, "[+] ")) return 1;
-    if (strstr(m, "[-]") || strstr(m, "[!]")) return 1;
-    if (strstr(m, "[run]") || strstr(m, "[ok]")) return 1;
-    if (strstr(m, "root: 6241 full chain")) return 1;
-    if (strstr(m, "running as uid=")) return 1;
-    if (strstr(m, "priming memory") || strstr(m, "settling 12s")) return 1;
-    if (strstr(m, "waiting: load")) return 1;
-    if (strstr(m, " d=") && strncmp(m, "[*] a", 5) == 0) return 1;
-    if (strstr(m, "partial state (nents")) return 1;
-    if (strstr(m, "no forged chunk")) return 1;
-    if (strstr(m, "permissive_map patched")) return 1;
-    if (strstr(m, "AVC cache walked")) return 1;
-    if (strstr(m, "cap_effective now")) return 1;
-    if (strstr(m, "setresuid32=")) return 1;
-    if (strstr(m, "seccomp clear")) return 1;
-    if (strstr(m, "forking GPU kctx keeper")) return 1;
-    if (strstr(m, "ionx-core verify")) return 1;
-    return 0;
+static const char *tag_color(const char *m) {
+    if (strncmp(m, "[***]", 5) == 0) return LOG_COLOR_GREEN;
+    if (strncmp(m, "[+]", 3) == 0)    return LOG_COLOR_GREEN;
+    if (strncmp(m, "[ok]", 4) == 0)   return LOG_COLOR_GREEN;
+    if (strncmp(m, "[-]", 3) == 0)    return LOG_COLOR_RED;
+    if (strncmp(m, "[!]", 3) == 0)    return LOG_COLOR_RED;
+    if (strncmp(m, "[*]", 3) == 0)    return LOG_COLOR_YELLOW;
+    if (strncmp(m, "[run]", 5) == 0)  return LOG_COLOR_YELLOW;
+    return NULL;
 }
 
 static void write_full(int fd, const char *b, size_t n) {
@@ -144,12 +139,41 @@ static int mlog_emit(const char *fmt, va_list ap) {
     if (n < 0) return 0;
     char clk[16];
     fmt_clock(clk);
-    char line[4200];
-    int ln = snprintf(line, sizeof line, "[%s] %s", clk, msg);
-    if (ln <= 0) return n;
-    size_t llen = (size_t)ln < sizeof line ? (size_t)ln : sizeof line - 1;
-    if (g_log_fd >= 0) write_full(g_log_fd, line, llen);
-    if (console_interesting(msg)) write_full(STDOUT_FILENO, line, llen);
+
+    /* 1. Plain line to log file (never contains ANSI escape codes). */
+    char plain[4200];
+    int pl = snprintf(plain, sizeof plain, "[%s] %s", clk, msg);
+    if (pl > 0) {
+        size_t plen = (size_t)pl < sizeof plain ? (size_t)pl : sizeof plain - 1;
+        if (g_log_fd >= 0) write_full(g_log_fd, plain, plen);
+    }
+
+    /* 2. Colored line to screen (same full content, tag colored like kernelsnitch). */
+    const char *tc = tag_color(msg);
+    char col[4400];
+    int cl;
+    if (g_color_stdout && tc) {
+        /* color the [HH:MM:SS] timestamp gray and the leading tag, body default */
+        const char *sp = strchr(msg, ' ');
+        if (sp) {
+            int taglen = (int)(sp - msg);
+            cl = snprintf(col, sizeof col, LOG_COLOR_GRAY "[%s] " LOG_COLOR_RESET
+                          "%s%.*s" LOG_COLOR_RESET "%s",
+                          clk, tc, (taglen < 200 ? taglen : 200), msg, sp);
+        } else {
+            cl = snprintf(col, sizeof col, LOG_COLOR_GRAY "[%s] " LOG_COLOR_RESET
+                          "%s%s", clk, tc, msg);
+        }
+    } else if (g_color_stdout) {
+        cl = snprintf(col, sizeof col, LOG_COLOR_GRAY "[%s] " LOG_COLOR_RESET "%s", clk, msg);
+    } else {
+        cl = pl;
+        if (cl > 0) memcpy(col, plain, (size_t)cl < sizeof col ? (size_t)cl : sizeof col);
+    }
+    if (cl > 0) {
+        size_t clen = (size_t)cl < sizeof col ? (size_t)cl : sizeof col - 1;
+        write_full(STDOUT_FILENO, col, clen);
+    }
     return n;
 }
 
@@ -179,8 +203,10 @@ static void init_auto_log(void) {
     const char *env_file = getenv("MALI_LOG_FILE");
     const char *env_dir = getenv("MALI_LOG_DIR");
     const char *home = getenv("HOME");
-    const char *v = getenv("VERBOSE");
-    if (v && atoi(v)) g_console_verbose = 1;
+    g_color_stdout = isatty(STDOUT_FILENO) ? 1 : 0;
+    /* Allow forcing color even into a pipe (CLICOLOR_FORCE=1) */
+    const char *cf = getenv("CLICOLOR_FORCE");
+    if (cf && atoi(cf)) g_color_stdout = 1;
 
     time_t t = (time_t)wall_sec();
     struct tm tmv;
@@ -1815,14 +1841,9 @@ int main(int argc, char **argv)
     }
     int attempts = 30, base_us = 165, pos_n = 0;
     for (int ai = 1; ai < argc; ai++) {
-        if (strcmp(argv[ai], "--verbose") == 0 || strcmp(argv[ai], "-v") == 0) {
-            g_console_verbose = 1;
-            continue;
-        }
         if (strcmp(argv[ai], "--help") == 0 || strcmp(argv[ai], "-h") == 0) {
-            const char *u = "Usage: mali-root-termux [--verbose] [attempts] [base_us]\n"
-                            "  Full log auto-saved to $HOME/logs/mali-root-termux-<ts>.log\n"
-                            "  Env: MALI_LOG_DIR, MALI_LOG_FILE, VERBOSE=1\n";
+            const char *u = "Usage: mali-root-termux [attempts] [base_us]\n"
+                            "  Full colorized output on screen + plain log in $HOME/logs/\n";
             write(1, u, strlen(u));
             return 0;
         }
@@ -1834,8 +1855,11 @@ int main(int argc, char **argv)
     printf("[run] mali-root-termux (uid=%d); full log: %s\n",
            getuid(), g_log_fd >= 0 ? g_log_path : "(unavailable)");
     if (argc > 1 && strcmp(argv[1], "--log-test") == 0) {
-        printf("[*] noise line that should ONLY appear in the log file (cmap VMAs: 49318 chunks)\n");
-        printf("[+] log self-test ok\n");
+        printf("[*] info line yellow tag\n");
+        printf("[-] warning line red tag\n");
+        printf("[!] error line red tag\n");
+        printf("[+] success line green tag\n");
+        printf("[***] summary green tag\n");
         log_sync();
         return 0;
     }

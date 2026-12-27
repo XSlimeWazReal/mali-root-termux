@@ -6,22 +6,11 @@
 
 ## 输出与使用体验
 
-**日志（自动保存，与 ghostlock 同风格）**：
-- **自动存完整日志**：无需手动 `> log 2>&1`，loader 启动即自动把完整输出写入 `$HOME/logs/mali-root-termux-YYYYMMDD-HHMMSS.log`（Termux 下即 `~/logs/`），并维护软链接 `~/logs/mali-root-termux-latest.log` 指向最近一次日志。所有日志行带 `[HH:MM:SS]` 前缀、无缓冲实时写入并支持 `fsync` 落盘保护。
-- **终端默认只显示关键进度摘要**：屏幕上只显示带 `[HH:MM:SS]` 时间戳的关键阶段、每轮尝试摘要、错误原因和成功结果，不再被 `cmap VMAs`、`bsearch`、`chunk page1=` 等几百行调试细节刷屏。
-- **想看完整调试输出**：加 `--verbose`（或 `-v`）参数，或设 `VERBOSE=1` 环境变量，屏幕上也会输出全部细节（日志文件始终记录全量，不受屏幕过滤影响）。
+**日志（自动保存，与 ghostlock / kernelsnitch 同风格的彩色输出）**：
+- **自动存完整日志**：无需手动 `> log 2>&1`，loader 启动即自动把完整输出写入 `$HOME/logs/mali-root-termux-YYYYMMDD-HHMMSS.log`（Termux 下即 `~/logs/`），并维护软链接 `~/logs/mali-root-termux-latest.log` 指向最近一次日志。日志文件里是**纯文本（无 ANSI 颜色码）**，每行带 `[HH:MM:SS]` 前缀、实时无缓冲写入并在关键节点 `fsync` 落盘。
+- **屏幕与日志内容一致（全量、无 verbose 开关）**：不做日志裁剪或过滤，屏幕打印的就是完整日志，并加上与 kernelsnitch `utils.h` 一致的标签配色：时间戳灰色、`[+]`/`[***]` 绿色、`[-]`/`[!]` 红色、`[*]`/`[run]` 黄色、正文默认色。
+- **颜色自适应终端**：在 Termux 终端里直接运行自动着色；如果 stdout 被重定向到文件或管道（如 `| tee xxx`）则自动关闭颜色码避免乱码（也可设 `CLICOLOR_FORCE=1` 强制开颜色）。日志文件里始终不带颜色码。
 - **自定义日志位置**：环境变量 `MALI_LOG_DIR`（改目录）或 `MALI_LOG_FILE`（指定完整文件路径）；`MALI_LOG_DIR` 不可写时回退 `$HOME/logs`，再回退 `/data/local/tmp`。
-- 典型终端输出形如：
-  ```
-  [11:36:43] [run] mali-root-termux (uid=10199); full log: /data/data/com.termux/files/home/logs/mali-root-termux-20261227-113643.log
-  [11:36:43] [*] priming memory (cache eviction)...
-  [11:36:43] [*] settling 12s (kswapd quiesce)...
-  [11:36:55] [*] root: 6241 full chain — 30 attempts, delay base 165us
-  [11:37:02] [*] a1 d=168: free 0x1 job 0x1 nents 150001->6144
-  [11:37:20] [+] a1: ROOT uid=0 gid=10199
-  [11:37:21] [***] GPU root chain finished: uid=0 gid=10199, keeper pid=10885, ionx-core ready=1
-  [11:37:21] [run] full log saved to: /data/data/com.termux/files/home/logs/mali-root-termux-20261227-113643.log
-  ```
 
 提权成功后：
 
