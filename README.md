@@ -6,6 +6,23 @@
 
 ## 输出与使用体验
 
+**日志（自动保存，与 ghostlock 同风格）**：
+- **自动存完整日志**：无需手动 `> log 2>&1`，loader 启动即自动把完整输出写入 `$HOME/logs/mali-root-termux-YYYYMMDD-HHMMSS.log`（Termux 下即 `~/logs/`），并维护软链接 `~/logs/mali-root-termux-latest.log` 指向最近一次日志。所有日志行带 `[HH:MM:SS]` 前缀、无缓冲实时写入并支持 `fsync` 落盘保护。
+- **终端默认只显示关键进度摘要**：屏幕上只显示带 `[HH:MM:SS]` 时间戳的关键阶段、每轮尝试摘要、错误原因和成功结果，不再被 `cmap VMAs`、`bsearch`、`chunk page1=` 等几百行调试细节刷屏。
+- **想看完整调试输出**：加 `--verbose`（或 `-v`）参数，或设 `VERBOSE=1` 环境变量，屏幕上也会输出全部细节（日志文件始终记录全量，不受屏幕过滤影响）。
+- **自定义日志位置**：环境变量 `MALI_LOG_DIR`（改目录）或 `MALI_LOG_FILE`（指定完整文件路径）；`MALI_LOG_DIR` 不可写时回退 `$HOME/logs`，再回退 `/data/local/tmp`。
+- 典型终端输出形如：
+  ```
+  [11:36:43] [run] mali-root-termux (uid=10199); full log: /data/data/com.termux/files/home/logs/mali-root-termux-20261227-113643.log
+  [11:36:43] [*] priming memory (cache eviction)...
+  [11:36:43] [*] settling 12s (kswapd quiesce)...
+  [11:36:55] [*] root: 6241 full chain — 30 attempts, delay base 165us
+  [11:37:02] [*] a1 d=168: free 0x1 job 0x1 nents 150001->6144
+  [11:37:20] [+] a1: ROOT uid=0 gid=10199
+  [11:37:21] [***] GPU root chain finished: uid=0 gid=10199, keeper pid=10885, ionx-core ready=1
+  [11:37:21] [run] full log saved to: /data/data/com.termux/files/home/logs/mali-root-termux-20261227-113643.log
+  ```
+
 提权成功后：
 
 - 自动部署内嵌的 `ionx-core` 二进制到 `/data/local/tmp/.ionx` 并启动 daemon，监听 **`/data/local/tmp/.ionxsock`**（默认路径与 ghostlock 完全一致，协议向后兼容）。
@@ -62,13 +79,13 @@ make            # 非 Termux 环境自动使用 NDK 的 aarch64/armv7a clang 编
 1. 手机**重启后（干净状态）**，打开 Termux（保持 Termux 在前台/亮屏，减少后台内存回收或 lmkd 干扰）。
 2. 把 `mali-root-termux` 二进制放进 **Termux 自己的 home 目录**运行（**不要直接在 `/data/local/tmp` 里执行**：`/data/local/tmp` 是 `shell_data_file` 标签，在原生 SELinux `Enforcing` 下普通 app 没有 `execute` 权限；Termux home 是 `app_data_file` 标签，允许执行）。
 
-   例如二进制在 `/data/local/tmp/mali-root-termux`（权限已设为 0644 以上可读）时，在 Termux 里执行：
+   推荐直接在 Termux 里 clone 仓库本地 `make all` 后运行（见上文“方式 A”）：
    ```bash
-   cp /data/local/tmp/mali-root-termux ~/mali-root-termux
-   chmod 755 ~/mali-root-termux
-   ~/mali-root-termux
+   cd ~/mali-root-termux
+   make all
+   ./build/mali-root-termux
    ```
-   （直接 `cp` 只需要读源文件的权限，Termux 有权限读取 `/data/local/tmp` 中 0644/0755 的文件。）
+   如果是从别处拷入二进制，放到 Termux home（如 `~/mali-root-termux-bin`）`chmod 755` 后直接执行即可，同样会自动在 `~/logs/` 下生成日志文件。
 
 3. **默认参数**（已按真机验证最优值设置）：
    - 尝试次数 `attempts = 30`（拿到 root 立即停止）
